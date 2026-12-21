@@ -1,83 +1,106 @@
-
-var generationInProgressing = false
-var currentPage = 0
-var maxPage = 0
-var cancelled = false
+var generationInProgressing = false;
+var currentPage = 0;
+var maxPage = 0;
+var cancelled = false;
 
 function cancel() {
-  generationInProgressing = false
-  currentPage = 0
-  maxPage = 0
-  cancelled = false
+  generationInProgressing = false;
+  currentPage = 0;
+  maxPage = 0;
+  cancelled = false;
 }
 
-function getDataUri(url) {
-    return new Promise(resolve => {
-        var image = new Image();
-        image.setAttribute('crossOrigin', 'anonymous');
+function getDataUri(url, transform) {
+  return new Promise((resolve, reject) => {
+    var image = new Image();
+    image.setAttribute('crossOrigin', 'anonymous');
 
-        image.onload = function () {
-            var canvas = document.createElement('canvas');
-            canvas.width = this.naturalWidth;
-            canvas.height = this.naturalHeight;
+    image.onload = function () {
+      var rot = transform ? transform[0] : 0;
+      var flip = transform ? transform[1] : 0;
 
-            var ctx = canvas.getContext('2d');
-            ctx.fillStyle = '#fff';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
+      var srcW = this.naturalWidth;
+      var srcH = this.naturalHeight;
 
-            canvas.getContext('2d').drawImage(this, 0, 0);
+      // Swap destination dimensions when rotating by 90 or 270 degrees
+      var dstW = (rot === 1 || rot === 3) ? srcH : srcW;
+      var dstH = (rot === 1 || rot === 3) ? srcW : srcH;
 
-            resolve(canvas.toDataURL('image/jpeg'));
-        };
+      var canvas = document.createElement('canvas');
+      canvas.width = dstW;
+      canvas.height = dstH;
 
-        image.src = url;
-    })
+      var ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, dstW, dstH);
+
+      // Apply inverse transformation around the center of the tile
+      ctx.translate(dstW / 2, dstH / 2);
+      ctx.rotate((rot * Math.PI) / 2);
+      if (flip === 1) {
+        ctx.scale(1, -1);
+      }
+      ctx.drawImage(this, -srcW / 2, -srcH / 2);
+
+      resolve({
+        dataUri: canvas.toDataURL('image/jpeg', 0.92),
+        width: dstW,
+        height: dstH
+      });
+    };
+
+    image.onerror = reject;
+    image.src = url;
+  });
 }
 
 async function generatePages(journal_key, material, callback_update) {
-  generationInProgressing = true
+  generationInProgressing = true;
   var first_hd = material.pages[0].hd;
   var doc = new jsPDF('p', 'px', [first_hd.width, first_hd.height]);
 
   var page_compteur = 1;
-  maxPage = material.pages.length
+  maxPage = material.pages.length;
+
   for (let page of material.pages) {
     var hd = page.hd;
-    currentPage = page_compteur
+    currentPage = page_compteur;
     callback_update(page_compteur);
 
-    var tile_width = hd.tile_height;
-    for (let col = 0; col<hd.tile_col_count; col++) {
-      if ((col+1) * hd.tile_width > hd.width) {
-        tile_width = hd.width%hd.tile_width;
-      }
-      var tile_height = hd.tile_width;
-      for (let row = 0; row<hd.tile_row_count; row++) {
+    var transformations = hd.transformations || {};
+
+    for (let col = 0; col < hd.tile_col_count; col++) {
+      for (let row = 0; row < hd.tile_row_count; row++) {
         if (cancelled) {
-          cancel()
-          return
+          cancel();
+          return;
         }
 
-        if ((row+1) * hd.tile_height > hd.height) {
-          tile_height = hd.height%hd.tile_height;
-        }
+        let tile_name = `tile${(col + "").padStart(2, '0')}x${(row + "").padStart(2, '0')}.jpeg`;
+        let img_url = `${journal_key}/${hd.path}/${tile_name}`;
+        let transform = transformations[tile_name] || [0, 0];
 
-        let img_url = journal_key + "/" + hd.path
-          + `/tile${(col + "").padStart(2,'0')}x${(row + "").padStart(2,'0')}.jpeg`;
-        console.log(img_url);
-        var logo = await getDataUri(img_url);
+        let tile = await getDataUri(img_url, transform);
 
-        doc.addImage(logo, "JPEG", (hd.tile_width * col), (hd.tile_height * row),
-          tile_width, tile_height);
-        console.log(`row${row}, col${col}: width${tile_width}, height:${tile_height}`);
+        // Place each tile using its actual unscrambled dimensions
+        doc.addImage(
+          tile.dataUri,
+          "JPEG",
+          hd.tile_width * col,
+          hd.tile_height * row,
+          tile.width,
+          tile.height
+        );
       }
     }
 
     page_compteur++;
     if (page_compteur <= material.pages.length) {
-      doc.addPage();
+      let next_hd = material.pages[page_compteur - 1].hd;
+      doc.addPage([next_hd.width, next_hd.height]);
     }
   }
-  generationInProgressing = false
+
+  generationInProgressing = false;
   doc.save(`${material.metadata.provider}_${material.metadata.publication_date}`);
 }
