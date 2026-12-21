@@ -1,6 +1,4 @@
-
-const JOURNAL_KEY_REGEX = "(https\:\/\/content.\.milibris\.com\/access\/html5\-reader\/.[^\/]*)\/pages\/jpeg\/ld\/"
-
+const JOURNAL_KEY_REGEX = "(https://content[0-9a-zA-Z-]*\\.milibris\\.com/access/html5-reader/[^\"'\\/\\s]+)";
 class Journal {
 
   key_find;
